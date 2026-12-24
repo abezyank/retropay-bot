@@ -1,13 +1,13 @@
 import asyncio, calendar, difflib, html, json, os, random, re, sqlite3, time, urllib.request
 from pathlib import Path
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
 import feedparser
 from aiohttp import ClientSession, ClientTimeout, web
 from aiogram import Bot, Dispatcher, F
 from aiogram.exceptions import TelegramBadRequest, TelegramNetworkError
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, BufferedInputFile, InlineKeyboardButton as Btn, InlineKeyboardMarkup, Message
 from anthropic import AsyncAnthropic
 
 BASE = Path(__file__).parent
@@ -28,7 +28,7 @@ def load_cfg():
 
 cfg = load_cfg()
 ADMIN = int(cfg.get("ADMIN_ID") or 0)
-AUTO = cfg.get("AUTO") == "1"
+AUTO = cfg.get("AUTO") != "0"  # по умолчанию постит сам
 EVERY = max(int(cfg.get("EVERY_MINUTES") or 180), 15) * 60
 FREE_SOURCE = "https://rss.stopgame.ru/rss_news.xml"
 dp = Dispatcher()
@@ -234,14 +234,56 @@ async def write_post(e):
         raise RuntimeError("нейросеть вернула пустой ответ")
     return out
 
+class NoPicture(Exception):
+    pass
+
+def open_url(url, limit):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; RetroPayBot/1.0)"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return r.headers.get_content_type(), r.read(limit + 1)
+
+def load_image(url):
+    """Байты картинки или None, если её нельзя отправить как фото."""
+    try:
+        kind, data = open_url(url, 10_000_000)
+    except Exception as err:
+        print("Картинка не скачалась:", url, type(err).__name__, flush=True)
+        return None
+    ok = kind in ("image/jpeg", "image/png", "image/webp") and 5000 <= len(data) <= 10_000_000
+    return data if ok else None
+
+def page_image(link):
+    """Главная картинка статьи (og:image)."""
+    try:
+        page = open_url(link, 2_000_000)[1].decode("utf-8", "ignore")
+    except Exception:
+        return None
+    for tag in re.findall(r"<meta[^>]+>", page):
+        if re.search(r'["\']og:image["\']', tag):
+            found = re.search(r'content=["\']([^"\']+)', tag)
+            if found:
+                return urljoin(link, html.unescape(found.group(1)))
+    return None
+
+async def find_picture(e):
+    """Ссылка на рабочую картинку новости или None."""
+    url = picture(e)
+    if url and await asyncio.to_thread(load_image, url):
+        return url
+    url = await asyncio.to_thread(page_image, e.get("link", ""))
+    if url and await asyncio.to_thread(load_image, url):
+        return url
+    return None
+
 async def send(bot, chat, text, photo, markup=None):
-    if photo:
-        try:
-            await bot.send_photo(chat, photo, caption=text[:1024], parse_mode="HTML", reply_markup=markup)
-            return
-        except TelegramBadRequest as err:
-            print("Картинка не отправилась:", err, flush=True)
-    await bot.send_message(chat, text[:4000], parse_mode="HTML", reply_markup=markup)
+    """Только фото с подписью: пост без картинки не публикуется."""
+    data = await asyncio.to_thread(load_image, photo) if photo else None
+    if not data:
+        raise NoPicture("нет картинки")
+    if len(text) > 1024:
+        text = text[:1024].rsplit("\n", 1)[0]
+    await bot.send_photo(chat, BufferedInputFile(data, "news.jpg"), caption=text,
+                         parse_mode="HTML", reply_markup=markup)
 
 async def cycle(bot):
     async with lock:
@@ -249,12 +291,15 @@ async def cycle(bot):
         if not pid:
             return False
         try:
+            photo = await find_picture(e)
+            if not photo:
+                mark(pid, "skipped")
+                return False
             text = await write_post(e)
             if text.strip(" .!\"'").upper() == "SKIP":
                 mark(pid, "skipped")
                 return False  # не ждём целый час из-за пропущенной новости
             text = style(text)
-            photo = picture(e)
             q("UPDATE posts SET body=?, photo=? WHERE id=?", (text, photo, pid))
             if AUTO:
                 mark(pid, "sending")
@@ -266,6 +311,12 @@ async def cycle(bot):
                     Btn(text="✅ Опубликовать", callback_data=f"ok:{pid}"),
                     Btn(text="❌ Пропустить", callback_data=f"no:{pid}")]])
                 await send(bot, ADMIN, text, photo, kb)
+        except (NoPicture, TelegramBadRequest) as err:
+            if isinstance(err, TelegramBadRequest) and "chat" in str(err).lower():
+                q("DELETE FROM posts WHERE id=?", (pid,))
+                raise
+            mark(pid, "skipped")  # картинка не подошла: берём другую новость
+            return False
         except TelegramNetworkError:
             raise  # пост мог уйти: запись остаётся, чтобы не было дубля
         except Exception:
