@@ -195,7 +195,7 @@ def style(text):
     low = head.lower()
     if cfg.get("VPN_PROMO") == "1" and re.search(r"vpn|впн|\b(за|раз)?блокир|замедл", low):
         out += "\n\n" + VPN_PROMO
-    elif re.search(r"скидк|распродаж|steam|стим", low):
+    elif is_giveaway(head) or re.search(r"скидк|распродаж|халяв|раздач|разда[её]т", low):
         out += "\n\n" + PROMO
     return out
 
