@@ -129,9 +129,9 @@ async def fetch(url):
 async def find_news():
     urls = sources()
     start = int(kv("next") or 0)
-    for step in range(len(urls)):
-        url = urls[(start + step) % len(urls)]
-        feed = await fetch(url)
+    order = [urls[(start + i) % len(urls)] for i in range(len(urls))]
+    found = []
+    for step, (url, feed) in enumerate(zip(order, await asyncio.gather(*map(fetch, order)))):
         if not feed.entries:
             continue
         if not kv("feed:" + url):
@@ -140,18 +140,41 @@ async def find_news():
                 claim(e, "baseline")
             kv("feed:" + url, 1)
             continue
-        for e in feed.entries[:30]:
-            if not fresh(e):
-                continue
-            pid = claim(e, "new")
-            if pid:
-                kv("next", start + step + 1)
-                return pid, e
+        found += [(step, e) for e in feed.entries[:30] if fresh(e)]
+    found.sort(key=lambda x: not is_giveaway(x[1].get("title", "")))  # раздачи вперёд
+    for step, e in found:
+        pid = claim(e, "new")
+        if pid:
+            kv("next", start + step + 1)
+            return pid, e
     return None, None
 
-PROMO = "💳 Нужно пополнить Steam?\nПереходи к нам — быстро, удобно и надёжно!\n\n👉 @ReTroPayShopBot"
+PROMO = ('💳 Нужно пополнить Steam?\n'
+         '👉 <a href="https://t.me/ReTroPayShopBot">Пополнить быстро и удобно</a>')
+VPN_PROMO = '🔐 <a href="https://t.me/RETROVPN1bot">Подключить RetroVPN</a>'
 
-VPN_PROMO = "🔐 RetroVPN: @RETROVPN1bot"
+def is_giveaway(title):
+    t = title.lower()
+    return bool(re.search(r"бесплатн|раздач|разда[её]|халяв|\bfree\b", t)
+                and re.search(r"steam|стим|epic|egs", t))
+
+def store_link(e):
+    """Ссылка на раздаваемую игру, только если название в адресе совпадает с заголовком."""
+    title = clean(e.get("title", "")).lower()
+    if not is_giveaway(title):
+        return ""
+    try:
+        page = open_url(e.get("link", ""), 2_000_000)[1].decode("utf-8", "ignore")
+    except Exception:
+        page = ""
+    pattern = (r'https://store\.steampowered\.com/app/\d+/[\w-]+|'
+               r'https://store\.epicgames\.com/(?:[\w-]+/)?p/[\w-]+')
+    for url in re.findall(pattern, e.get("summary", "") + page):
+        words = [w for w in re.split(r"[-_]", url.rsplit("/", 1)[1].lower()) if len(w) > 3]
+        if words and all(re.search(rf"\b{re.escape(w)}\b", title) for w in words[:2]):
+            shop = "Steam" if "steampowered" in url else "Epic Games Store"
+            return f'🎁 Забрать игру в <a href="{url}">{shop}</a>'
+    return ""
 
 def emoji(title):
     t = title.lower()
@@ -280,8 +303,8 @@ async def send(bot, chat, text, photo, markup=None):
     data = await asyncio.to_thread(load_image, photo) if photo else None
     if not data:
         raise NoPicture("нет картинки")
-    if len(text) > 1024:
-        text = text[:1024].rsplit("\n", 1)[0]
+    while len(html.unescape(re.sub("<[^>]+>", "", text))) > 1000 and "\n" in text:
+        text = text.rsplit("\n", 1)[0]
     await bot.send_photo(chat, BufferedInputFile(data, "news.jpg"), caption=text,
                          parse_mode="HTML", reply_markup=markup)
 
@@ -300,6 +323,9 @@ async def cycle(bot):
                 mark(pid, "skipped")
                 return False  # не ждём целый час из-за пропущенной новости
             text = style(text)
+            link = await asyncio.to_thread(store_link, e)
+            if link:
+                text = text.replace("\n\n" + PROMO, "") + "\n\n" + link + "\n\n" + PROMO
             q("UPDATE posts SET body=?, photo=? WHERE id=?", (text, photo, pid))
             if AUTO:
                 mark(pid, "sending")
