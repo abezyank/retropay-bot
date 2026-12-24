@@ -106,7 +106,7 @@ def picture(e):
     return html.unescape(found.group(1)) if found else None
 
 def sources():
-    text = cfg.get("SOURCES", "") if cfg.get("ANTHROPIC_KEY") else FREE_SOURCE
+    text = cfg.get("SOURCES") or FREE_SOURCE
     return [u.strip() for u in text.split(",") if u.strip()]
 
 def fresh(e):
@@ -204,7 +204,7 @@ def is_admin(m):
 @dp.message(Command("start"))
 async def start(m: Message):
     await m.answer(f"Твой ID: {m.from_user.id}\n/status - состояние\n/news - пост сейчас\n"
-                   "/pause - пауза\n/resume - продолжить\n/history - последние посты")
+                   "/sources - источники\n/pause - пауза\n/resume - продолжить\n/history - последние посты")
 
 @dp.message(Command("news"))
 async def news(m: Message, bot: Bot):
@@ -227,6 +227,18 @@ async def status(m: Message):
                    f"Канал: {cfg.get('CHANNEL')}\nОпубликовано: {total}\n"
                    f"База: {'постоянная (Postgres)' if cfg.get('DATABASE_URL') else 'файл history.db'}\n"
                    f"Последняя ошибка: {kv('error') or 'нет'}")
+
+@dp.message(Command("sources"))
+async def show_sources(m: Message):
+    if not is_admin(m):
+        return
+    await m.answer("Проверяю источники...")
+    lines = []
+    for url in sources():
+        feed = await asyncio.to_thread(feedparser.parse, url)
+        state = f"✅ новостей в ленте: {len(feed.entries)}" if feed.entries else "❌ не отвечает"
+        lines.append(f"{url}\n{state}")
+    await m.answer("\n\n".join(lines)[:4000], disable_web_page_preview=True)
 
 @dp.message(Command("pause", "resume"))
 async def pause(m: Message):
