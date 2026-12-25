@@ -340,8 +340,6 @@ def vpn_on():
 
 def footer(item, text=""):
     parts = []
-    if not confirmed(item) and item["kind"] not in ("sale", "giveaway"):
-        parts.append("ℹ️ Пока по данным одного источника.")
     if shop_allowed(item, text):
         parts.append(PROMO)
     if item["vpn"] and vpn_on() and time.time() - float(kv("vpn_ad") or 0) >= 86400:
@@ -653,6 +651,15 @@ async def tick_events(bot):
             SEEN.add(mk)
             HIST.append(title_key(ev["title"]))
 
+VPN_TEXTS = [
+    "<b>☕ Подключился к Wi-Fi в кафе? Ты там не один</b>\n\nRetroVPN шифрует трафик между твоим устройством и сервером, "
+    "чтобы соседи по сети не видели, что ты открываешь.",
+    "<b>🔑 Вход в Steam через чужой Wi-Fi — так себе идея</b>\n\nВключи RetroVPN перед подключением к общей сети: "
+    "соединение до сервера будет зашифровано.",
+    "<b>🧳 В дороге интернет чаще всего чужой</b>\n\nОтель, вокзал, аэропорт: с RetroVPN трафик в таких сетях идёт "
+    "в зашифрованном виде.",
+]
+
 async def tick_vpn(bot):
     """Отдельный пост о VPN раз в несколько дней, только днём и только с картинкой."""
     photo = kv("vpn_pic")
@@ -662,7 +669,9 @@ async def tick_vpn(bot):
         return
     pid = reserve(f"vpn:{int(time.time() // every)}", "Реклама RetroVPN", "new")
     if pid:
-        await deliver(bot, pid, "<b>🔐 RetroVPN</b>\n\nРеклама нашего VPN-сервиса.\n\n" + VPN_PROMO, photo)
+        n = int(kv("vpn_n") or 0)
+        await deliver(bot, pid, VPN_TEXTS[n % len(VPN_TEXTS)] + "\n\n" + VPN_PROMO, photo)
+        kv("vpn_n", n + 1)
     kv("vpn_ad", time.time())
 
 # ---------- команды ----------
