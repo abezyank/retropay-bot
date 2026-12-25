@@ -396,18 +396,58 @@ def footer(item, text=""):
         parts.append(PROMO)
     return "".join("\n\n" + p for p in parts)
 
-def trailer_link(item):
-    """Ссылка на ролик, только если в статье он ровно один: чужое видео не подставляем."""
-    if not re.search(r"трейлер|trailer|тизер|teaser", (item["title"] + " " + item["summary"]).lower()):
-        return ""
+TRAILER_WORD = re.compile(r"(?<![\w-])(трейлер\w*|trailers?)(?![\w-])", re.I)
+
+def video_title(url):
+    """Название ролика, если ссылка действительно открывается, иначе None."""
+    api = ("https://vimeo.com/api/oembed.json?" if "vimeo.com" in url
+           else "https://www.youtube.com/oembed?format=json&") + urlencode({"url": url})
+    try:
+        return json.loads(open_url(api, 200_000)[1])["title"]
+    except Exception:
+        return None
+
+def find_trailer(item):
+    """Проверенная ссылка на трейлер именно этой новости или ""."""
     try:
         page = open_url(item["link"], 2_000_000)[1].decode("utf-8", "ignore")
     except Exception:
-        return ""
-    ids = set(re.findall(r"(?:youtube(?:-nocookie)?\.com/(?:embed/|watch\?v=)|youtu\.be/)([\w-]{11})(?![\w-])", page))
-    if len(ids) != 1:
-        return ""
-    return f'🎬 <a href="https://youtu.be/{ids.pop()}">Трейлер</a>'
+        page = ""
+    source = item["summary"] + page
+    links = ["https://youtu.be/" + i for i in re.findall(
+        r"(?:youtube(?:-nocookie)?\.com/(?:embed/|watch\?v=)|youtu\.be/)([\w-]{11})(?![\w-])", source)]
+    links += ["https://vimeo.com/" + i for i in re.findall(r"player\.vimeo\.com/video/(\d+)", source)]
+    links = list(dict.fromkeys(links))[:8]
+    about = bool(re.search(r"трейлер|trailer|тизер|teaser", (item["title"] + " " + item["summary"]).lower()))
+    game = norm(item.get("game") or "")
+    for url in links:
+        title = video_title(url)
+        if title is None:
+            continue
+        name = norm(title)
+        if game:
+            if game in name and (about or re.search(r"trailer|teaser|трейлер|тизер", name)):
+                return url
+        elif about and len(links) == 1:
+            return url
+    clip = video_url(item)  # прямой mp4 из статьи
+    return clip if clip and load_video(clip) else ""
+
+def add_trailer(text, url):
+    """Слово «Трейлер» бывает только ссылкой; пустых пунктов не остаётся."""
+    lines = text.split("\n")
+    lines = lines[:1] + [x for x in lines[1:]
+                         if not (TRAILER_WORD.search(x) and len(re.findall(r"[^\W\d_]+", x)) <= 3)]
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+    if not url:  # ссылки нет: в предложении пишем «ролик»
+        def plain(m):
+            w = m.group().lower()
+            new = "видео" if w.startswith("trailer") else "ролик" + w[7:].replace("ы", "и", 1)
+            return new.capitalize() if m.group()[0].isupper() else new
+        return TRAILER_WORD.sub(plain, text)
+    href = html.escape(url)
+    text = TRAILER_WORD.sub(lambda m: f'<a href="{href}">{m.group()}</a>', text)
+    return text + f'\n\n🎬 <a href="{href}">Трейлер</a>'
 
 def load_video(url):
     try:
@@ -445,6 +485,7 @@ def free_post(title):
 PROMPT = """Ты редактор русскоязычного игрового канала RETROPAY. Напиши пост по новости.
 Вид: эмодзи и точный заголовок в одну строку; пустая строка; 1-2 коротких предложения;
 при наличии фактов - до 3 строк, каждая со своим эмодзи.
+Не делай отдельный пункт про трейлер: ссылку на него бот добавит сам.
 Кратко, спокойно и понятно: без кликбейта, восклицаний, оценок, вопросов читателям и призывов.
 Только факты из текста, ничего не додумывай, своими словами, на русском; названия игр не переводи.
 Если это слух, начни заголовок со слова "Слух:". До 600 символов, без ссылок, названий СМИ и разметки.
@@ -596,13 +637,10 @@ async def publish_item(bot, item):
                                                     "summary": item["summary"]})
         if link:
             text += "\n\n" + link
-        clip = await asyncio.to_thread(video_url, item)
-        if clip:
-            photo = f"video:{clip}|{photo}"  # картинка остаётся запасной
-        else:
-            video = await asyncio.to_thread(trailer_link, item)
-            if video:
-                text += "\n\n" + video
+        trailer = await asyncio.to_thread(find_trailer, item)
+        text = add_trailer(text, trailer)
+        if ".mp4" in trailer:
+            photo = f"video:{trailer}|{photo}"  # картинка остаётся запасной
         tail = footer(item, text)
         await deliver(bot, pid, text + tail, photo)
     except TelegramNetworkError:
