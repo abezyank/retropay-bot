@@ -225,9 +225,11 @@ def merge(target, other):
     target["dirty"] = True
 
 # ---------- отбор ----------
-BAD_TOPIC = r"dating sim|visual novel|otome|eroge|hentai|waifu|gacha|визуальн\w+ новелл|симулятор\w* свидани|отом[эе]\b|гача|хентай"
-JUNK = re.compile(BAD_TOPIC + r"|romance|romantic|романтич|слух|утечк|утекл|инсайдер|rumou?r|\bleak|гайд|как пройти|промокод|"
-                  r"\bguide\b|\bhow to\b|\breview\b|обзор игры|\bтоп[- ]?\d+|\bbest \d+")
+BAD_TOPIC = (r"porn|порно|erotic|эротич|эротик|hentai|хентай|eroge|nsfw|adults? only|для взрослых|(?<!\d)18\+|"
+             r"dating sim|симулятор\w* свидани|visual novel|визуальн\w+ новелл|otome|отомэ")
+JUNK = re.compile(BAD_TOPIC + r"|слух|утечк|утекл|инсайдер|rumou?r|\bleak|гайд|как пройти|промокод|\bguide\b|\bhow to\b")
+ROMANCE = re.compile(r"romance|romantic|романтич")  # только по заголовку: в RPG романы бывают частью игры
+QUEUE_LIMIT, QUEUE_HOURS = 30, 12
 
 def norm(name):
     return " ".join(re.findall(r"\w+", re.sub(r"[™®©]", "", name.lower())))
@@ -245,7 +247,8 @@ def steam_art(game):
             return ""
         data = get(f"https://store.steampowered.com/api/appdetails?l=english&appids={app}")[str(app)]["data"]
         about = " ".join([data.get("short_description", "")] + [g["description"] for g in data.get("genres", [])])
-        if re.search(BAD_TOPIC, about.lower()):
+        adult = set(data.get("content_descriptors", {}).get("ids", [])) & {3, 4}  # только откровенный контент
+        if adult or re.search(BAD_TOPIC, about.lower()):
             return None
         return data.get("header_image", "") if norm(data.get("name", "")) == norm(game) else ""
     except Exception as err:
@@ -254,10 +257,10 @@ def steam_art(game):
 TRIAGE = """Ты отбираешь новости для игрового Telegram-канала. Для каждой строки из списка НОВЫЕ верни объект:
 {"n": номер, "score": 1-3, "kind": "news|release|sale|giveaway|event|wallet", "rumor": true/false,
 "game": "точное английское название игры" или "", "steam": true/false, "vpn": true/false, "same": номер или null, "old": true/false}
-score 3 - интересно широкой аудитории: крупный анонс, дата выхода или релиз известной игры, перенос, раздача
-известной игры, большая скидка на хит, серьёзное событие индустрии; score 1 - всё остальное: мелкие обновления,
-косметика, цифры продаж малых игр, интервью, мнения, гайды, обзоры, реклама, не про игры, романтические игры,
-симуляторы свиданий, визуальные новеллы, малоизвестные аниме-игры. Сомневаешься - ставь 1.
+score 3 - любая обычная игровая новость: релиз, обновление, анонс, трейлер, событие, скидка, раздача,
+коллаборация, новости студий и платформ. Аниме-стиль сам по себе НЕ причина отсеивать.
+score 1 - только: порнография, эротика, контент 18+, романтические игры, симуляторы свиданий, визуальные
+новеллы, реклама, гайды, не про игры. Сомневаешься - ставь 3.
 game - только если новость об одной конкретной игре.
 rumor - слух, утечка, инсайд. steam - true ТОЛЬКО если новая игра уже вышла в Steam (kind=release) или в Steam началась скидка на игру (kind=sale).
 Анонсы, даты будущего выхода, предзаказы, трейлеры, патчи, раздачи, другие магазины и проблемы с игрой - false.
@@ -278,9 +281,9 @@ def has_ai():
 
 async def triage():
     for i in list(PENDING.values()):
-        if JUNK.search((i["title"] + " " + i.get("summary", "")[:300]).lower()):
+        if JUNK.search((i["title"] + " " + i.get("summary", "")[:200]).lower()) or ROMANCE.search(i["title"].lower()):
             forget(i)
-    batch = [i for i in PENDING.values() if i["score"] is None][:20]
+    batch = sorted((i for i in PENDING.values() if i["score"] is None), key=lambda i: -i["first"])[:20]
     if not batch:
         return
     if not has_ai():
@@ -291,7 +294,7 @@ async def triage():
                      kind="giveaway" if give else "sale" if sale else "release" if re.search(r"вышла|вышел", i["title"].lower()) else "news",
                      steam=bool(not give and re.search(r"steam|стим", i["title"].lower()) and re.search(r"скидк|распродаж|вышла|вышел", i["title"].lower())))
         return
-    done = q("SELECT title FROM posts WHERE status IN ('published','draft') ORDER BY id DESC LIMIT 12")
+    done = q("SELECT title FROM posts WHERE status IN ('published','draft') ORDER BY id DESC LIMIT 30")
     queue = [i for i in PENDING.values() if i["score"] is not None][-20:]
     every = queue + batch
     line = lambda n: f"{n}. {every[n - 1]['title'][:100]}"
@@ -324,12 +327,12 @@ def confirmed(i):
     return i["official"] or len(i["domains"]) >= 2
 
 def ready(i):
-    return not i["rumor"] and confirmed(i)
+    return not i["rumor"]
 
 def sync():
-    limit = int(cfg.get("MAX_AGE_HOURS") or 24) * 3600
-    for i in list(PENDING.values()):
-        if time.time() - i["first"] > limit:
+    newest = sorted(PENDING.values(), key=lambda i: (i["official"], i["first"]), reverse=True)
+    for n, i in enumerate(newest):
+        if time.time() - i["first"] > QUEUE_HOURS * 3600 or n >= QUEUE_LIMIT:
             forget(i, "expired")
         elif i.get("dirty"):
             i["dirty"] = False
@@ -504,15 +507,13 @@ def page_image(link):
     return None
 
 async def find_picture(item):
-    """Арт именно этой игры из Steam; иначе картинка только из официального источника."""
+    """Арт именно этой игры из Steam; иначе картинка из самой статьи об этой новости."""
     if item.get("game"):
         url = await asyncio.to_thread(steam_art, item["game"])
         if url is None:
             return None
         if url and await asyncio.to_thread(load_image, url):
             return url
-    if not item["official"]:
-        return None
     if item["img"] and await asyncio.to_thread(load_image, item["img"]):
         return item["img"]
     url = await asyncio.to_thread(page_image, item["link"])
