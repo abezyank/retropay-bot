@@ -2,3 +2,4 @@ aiogram>=3,<4
 feedparser>=6,<7
 anthropic
 psycopg[binary]>=3.2,<4; sys_platform == "linux"
+Pillow>=10
