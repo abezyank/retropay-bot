@@ -511,7 +511,17 @@ PROMPT = """Ты редактор русскоязычного игрового 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 
 async def ask_groq(system, text, model=None, limit=2500):
-    body = {"model": model or cfg.get("GROQ_MODEL") or "openai/gpt-oss-120b", "max_completion_tokens": limit,
+    first = model or cfg.get("GROQ_MODEL") or "openai/gpt-oss-120b"
+    second = "openai/gpt-oss-20b" if first != "openai/gpt-oss-20b" else "openai/gpt-oss-120b"
+    try:
+        return await groq_call(system, text, first, limit)
+    except RuntimeError as err:
+        if "429" not in str(err):
+            raise
+        return await groq_call(system, text, second, limit)
+
+async def groq_call(system, text, model, limit):
+    body = {"model": model, "max_completion_tokens": limit,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}]}
     if "gpt-oss" in body["model"]:
         body["reasoning_effort"] = "low"
@@ -718,6 +728,9 @@ async def cycle(bot, force=False, urgent=False):
             return False
         try:
             await triage()
+        except Exception as err:
+            print("Отбор не удался:", err, flush=True)
+            kv("error", f"{when(time.time())} отбор: {err}"[:300])
         finally:
             sync()
         sent = await publish(bot, force)
@@ -862,6 +875,10 @@ async def status(m: Message):
                    f"Тексты: {'Groq' if cfg.get('GROQ_KEY') else 'Claude' if cfg.get('ANTHROPIC_KEY') else 'только заголовки'}\n"
                    f"Канал: {cfg.get('CHANNEL')}\nВ очереди: {len(PENDING)}, событий: {len(EVENTS)}\n"
                    f"Реклама VPN: {'включена' if vpn_on() else 'выключена'}\n"
+                   f"Последний пост: {when(float(kv('last'))) if kv('last') else 'ещё не было'}\n"
+                   f"Ждут отбора: {sum(i['score'] is None for i in PENDING.values())}, "
+                   f"готовы: {sum(bool(i['score']) and ready(i) for i in PENDING.values())}\n"
+                   f"Сейчас время публикаций: {'да' if in_window() else 'нет'}\n"
                    f"База: {'постоянная (Postgres)' if cfg.get('DATABASE_URL') else 'файл history.db'}\n"
                    f"Последняя ошибка: {kv('error') or 'нет'}")
 
