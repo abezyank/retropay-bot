@@ -86,6 +86,10 @@ def render(n, data, headline, subtitle, cta):
     d.rounded_rectangle([48, 46, 48 + w + 40, 108], 10, fill=BLACK)
     d.text((68, 60), "RETROPAY NEWS", font=logo, fill=accent)
 
+    num = str(n + 1)
+    d.ellipse([S - 140, 40, S - 48, 132], fill=accent)
+    d.text((S - 94, 86), num, font=font(50), fill=BLACK, anchor="mm")
+
     y = 650
     head, lines = fit(d, headline.upper(), 950, 3, 70, 44)
     for line in lines:
@@ -105,3 +109,33 @@ def render(n, data, headline, subtitle, cta):
     out = io.BytesIO()
     img.convert("RGB").save(out, "PNG")
     return out.getvalue()
+
+def _slide(data, accent, lines, sub, bottom):
+    """Крупный текст по центру поверх затемнённой картинки (обложка и концовка)."""
+    img = ImageOps.fit(Image.open(io.BytesIO(data)).convert("RGB"), (S, S))
+    img = ImageEnhance.Brightness(img.filter(ImageFilter.GaussianBlur(5))).enhance(0.35)
+    d = ImageDraw.Draw(img)
+    d.rectangle([24, 24, S - 24, S - 24], outline=accent, width=8)
+
+    def center(text, y, f, fill):
+        d.text(((S - d.textlength(text, font=f)) / 2, y), text, font=f, fill=fill)
+
+    center("RETROPAY NEWS", 80, font(38), accent)
+    y = 280
+    for n, line in enumerate(lines):
+        f, _ = fit(d, line, 960, 1, 130, 50)
+        center(line, y, f, accent if n == 0 else WHITE)
+        y += int(f.size * 1.2)
+    center(sub, max(y + 50, 760), fit(d, sub, 940, 1, 46, 28)[0], WHITE)
+    d.rounded_rectangle([200, 880, S - 200, 970], 20, fill=accent)
+    center(bottom, 902, fit(d, bottom, 640, 1, 36, 24)[0], BLACK)
+    out = io.BytesIO()
+    img.save(out, "PNG")
+    return out.getvalue()
+
+def cover(data):
+    return _slide(data, LIME, ["6", "НОВОСТЕЙ,", "ПОКА ТЫ ИГРАЛ"], "Какую из них ты пропустил?", "ЛИСТАЙ →")
+
+def ending(data):
+    return _slide(data, ORANGE, ["КАКУЮ", "ЖДЁШЬ?", "ПИШИ ЦИФРУ 1–6"],
+                  "Продолжение в нашем Telegram", "@ReTroPayNews")

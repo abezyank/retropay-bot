@@ -1137,7 +1137,7 @@ async def make_cards(m: Message, bot: Bot):
                 break
         if not article or not cards_list:
             raise RuntimeError("нейросеть вернула непонятный ответ, попробуй /cards ещё раз")
-        photos, used = [], set()
+        photos, used, arts = [], set(), []
         for card in cards_list:
             n = card.get("n")
             if len(photos) == 6 or not isinstance(n, int) or not 1 <= n <= len(news) or n in used:
@@ -1153,9 +1153,14 @@ async def make_cards(m: Message, bot: Bot):
                 print("Карточка не собралась:", err, flush=True)
                 continue
             photos.append(BufferedInputFile(png, f"retropay_{len(photos) + 1}.png"))
+            arts.append(data)
         if len(photos) < 6:  # текст написан про 6 новостей: неполный альбом был бы с ним не согласован
             await m.answer(f"Набралось только {len(photos)} карточек из 6: мало новостей с картинками. Попробуй позже.")
             return
+        # обложка в начале и концовка в конце
+        first = await asyncio.to_thread(cards.cover, arts[0])
+        last = await asyncio.to_thread(cards.ending, arts[-1])
+        photos = [BufferedInputFile(first, "cover.png"), *photos, BufferedInputFile(last, "end.png")]
         text = article_text(article)
         sent = await send_album(bot, m.chat.id, photos, text)
         kv("album", json.dumps({"photos": [x.photo[-1].file_id for x in sent], "text": text}, ensure_ascii=False))
