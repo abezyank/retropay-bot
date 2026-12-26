@@ -110,32 +110,75 @@ def render(n, data, headline, subtitle, cta):
     img.convert("RGB").save(out, "PNG")
     return out.getvalue()
 
-def _slide(data, accent, lines, sub, bottom):
-    """Крупный текст по центру поверх затемнённой картинки (обложка и концовка)."""
-    img = ImageOps.fit(Image.open(io.BytesIO(data)).convert("RGB"), (S, S))
-    img = ImageEnhance.Brightness(img.filter(ImageFilter.GaussianBlur(5))).enhance(0.35)
-    d = ImageDraw.Draw(img)
-    d.rectangle([24, 24, S - 24, S - 24], outline=accent, width=8)
+ACID, INK = (214, 255, 32), (8, 8, 10)
 
-    def center(text, y, f, fill):
-        d.text(((S - d.textlength(text, font=f)) / 2, y), text, font=f, fill=fill)
+def big(img, text, x, y, width, height, color, stretch=1.0):
+    """Высокий плотный заголовок: текст вписывается в заданный прямоугольник."""
+    f = font(200)
+    box = ImageDraw.Draw(img).textbbox((0, 0), text, font=f)
+    mask = Image.new("L", (box[2] - box[0], box[3] - box[1]))
+    ImageDraw.Draw(mask).text((-box[0], -box[1]), text, font=f, fill=255)
+    w = min(width, int(mask.width * height / mask.height * stretch))
+    img.paste(Image.new("RGB", (w, height), color), (x, y), mask.resize((w, height), Image.LANCZOS))
 
-    center("RETROPAY NEWS", 80, font(38), accent)
-    y = 280
-    for n, line in enumerate(lines):
-        f, _ = fit(d, line, 960, 1, 130, 50)
-        center(line, y, f, accent if n == 0 else WHITE)
-        y += int(f.size * 1.2)
-    center(sub, max(y + 50, 760), fit(d, sub, 940, 1, 46, 28)[0], WHITE)
-    d.rounded_rectangle([200, 880, S - 200, 970], 20, fill=accent)
-    center(bottom, 902, fit(d, bottom, 640, 1, 36, 24)[0], BLACK)
+def chip(d, x, y, text, fill, ink, size):
+    f = font(size)
+    w, h = d.textlength(text, font=f) + 40, size + 26
+    d.polygon([(x + 12, y), (x + w + 12, y), (x + w, y + h), (x, y + h)], fill=fill)
+    d.text((x + 26, y + h / 2), text, font=f, fill=ink, anchor="lm")
+
+def save(img):
     out = io.BytesIO()
     img.save(out, "PNG")
     return out.getvalue()
 
-def cover(data):
-    return _slide(data, LIME, ["6", "НОВОСТЕЙ,", "ПОКА ТЫ ИГРАЛ"], "Какую из них ты пропустил?", "ЛИСТАЙ →")
+def cover(arts, tags, headline, teaser):
+    """Четыре наклонные полосы с играми и крупный заголовок на лаймовой плашке."""
+    img = Image.new("RGB", (S, S), INK)
+    count = min(4, len(arts))
+    step, slant, top, bottom = S / count, 60, 112, 720
+    for n in range(count):
+        art = ImageOps.fit(Image.open(io.BytesIO(arts[n])).convert("RGB"), (int(step) + slant, bottom - top))
+        left = int(n * step - slant / 2)
+        mask = Image.new("L", art.size)
+        l0, r0 = (0 if n == 0 else slant), art.width - (0 if n < count - 1 else slant / 2)
+        ImageDraw.Draw(mask).polygon([(l0, 0), (r0 + (slant if n == 0 else 0), 0),
+                                      (r0 - (0 if n == count - 1 else slant), art.height),
+                                      (l0 - (0 if n == 0 else slant), art.height)], fill=255)
+        img.paste(art, (left, top), mask)
+    d = ImageDraw.Draw(img)
+    for n in range(1, count):
+        d.line([(n * step + slant / 2, top), (n * step - slant / 2, bottom)], fill=INK, width=12)
+    for n in range(count):
+        f, lines = fit(d, tags[n].upper(), step - 40, 1, 36, 20)
+        d.text(((n + 0.5) * step, bottom - 36), lines[0], font=f, fill=ACID if n < 2 else ORANGE,
+               anchor="mm", stroke_width=4, stroke_fill=INK)
+    big(img, "АКТУАЛОЧКА ПОДЪЕХАЛА", 36, 28, 760, 58, ACID)
+    chip(d, 840, 30, "6 НОВОСТЕЙ", WHITE, INK, 28)
+    d.rectangle([0, bottom, S, S], fill=ACID)
+    chip(d, 44, bottom + 18, "СВЕЖИЕ ИГРОВЫЕ НОВОСТИ", INK, ACID, 28)
+    words = headline.upper().split()
+    cut = min(range(1, len(words)), key=lambda k: abs(len(" ".join(words[:k])) - len(" ".join(words[k:])))) if len(words) > 1 else 1
+    y = bottom + 90
+    for line in (" ".join(words[:cut]), " ".join(words[cut:])):
+        if line:
+            big(img, line, 44, y, 992, 100, INK)
+            y += 114
+    f, lines = fit(d, teaser + " →", 992, 1, 34, 22)
+    d.text((44, 1036), lines[0], font=f, fill=INK, anchor="lm")
+    return save(img)
 
-def ending(data):
-    return _slide(data, ORANGE, ["КАКУЮ", "ЖДЁШЬ?", "ПИШИ ЦИФРУ 1–6"],
-                  "Продолжение в нашем Telegram", "@ReTroPayNews")
+def ending(question):
+    img = Image.new("RGB", (S, S), ACID)
+    d = ImageDraw.Draw(img)
+    chip(d, 44, 40, "RETROPAY NEWS", INK, ACID, 30)
+    big(img, "ЭТО ЕЩЁ", 52, 140, 976, 230, INK)
+    big(img, "НЕ ВСЁ", 52, 400, 800, 230, INK)
+    f, lines = fit(d, "Больше игровых новостей — в нашем Telegram", 980, 1, 40, 26)
+    d.text((52, 690), lines[0], font=f, fill=INK, anchor="lm")
+    d.polygon([(0, 752), (S, 718), (S, 902), (0, 936)], fill=INK)
+    big(img, "@ReTroPayNews", 90, 776, 900, 100, ACID, 1.15)
+    d.text((52, 978), "Ссылка в профиле. Заглядывай!", font=font(38), fill=INK, anchor="lm")
+    f, lines = fit(d, question, 980, 1, 32, 20)
+    d.text((52, 1034), lines[0], font=f, fill=INK, anchor="lm")
+    return save(img)
