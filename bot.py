@@ -1302,6 +1302,7 @@ async def make_cards(m: Message, bot: Bot):
                 break
         if not article or not cards_list:
             raise RuntimeError("нейросеть вернула непонятный ответ, попробуй /cards ещё раз")
+        theme = int(kv("theme") or 0)  # у каждого выпуска свой дизайн
         photos, used, arts, tags = [], set(), [], []
         for card in cards_list:
             n = card.get("n")
@@ -1313,7 +1314,7 @@ async def make_cards(m: Message, bot: Bot):
                 continue
             try:
                 png = await asyncio.to_thread(cards.render, len(photos), data, str(card["headline"]),
-                                              str(card.get("subtitle", "")), CTAS[len(photos) % len(CTAS)])
+                                              str(card.get("subtitle", "")), CTAS[len(photos) % len(CTAS)], theme)
             except Exception as err:
                 print("Карточка не собралась:", err, flush=True)
                 continue
@@ -1326,12 +1327,14 @@ async def make_cards(m: Message, bot: Bot):
         # обложка в начале и концовка в конце
         first = await asyncio.to_thread(cards.cover, arts, tags,
                                         str(article.get("cover") or "Что нового в играх"),
-                                        str(article.get("teaser") or "Листай, там ещё интереснее"))
+                                        str(article.get("teaser") or "Листай, там ещё интереснее"), theme)
         last = await asyncio.to_thread(cards.ending,
-                                       str(article.get("question") or "Какую новость ждал больше всего?"))
+                                       str(article.get("question") or "Какую новость ждал больше всего?"),
+                                       theme, arts[-1])
         photos = [BufferedInputFile(first, "cover.png"), *photos, BufferedInputFile(last, "end.png")]
         text = article_text(article)
         sent = await send_album(bot, m.chat.id, photos, text)
+        kv("theme", theme + 1)
         kv("album", json.dumps({"photos": [x.photo[-1].file_id for x in sent], "text": text}, ensure_ascii=False))
         sources_list = "\n".join(f"{i}. {news[n - 1]['link'] or 'свой пост'}" for i, n in
                                  enumerate([c["n"] for c in cards_list if c.get("n") in used][:6], 1))
