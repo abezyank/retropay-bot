@@ -221,6 +221,20 @@ async def retell(items):
             for n, i in enumerate(items, 1) if n in new and new[n].get("head") and new[n].get("text")]
 
 # ---------- сборка и кнопки ----------
+def describe(series):
+    """Короткое описание под альбомом: по строке на каждый пункт."""
+    title = "🔥 " + ("Главное в играх" if series["mode"] == "news" else series["rubric"])
+    lines = []
+    for i in series["items"]:
+        line = "• " + i["head"][:60]
+        if i["key"].startswith("steam:") and i["text"].startswith("Скидка"):
+            line += " — " + i["text"].removeprefix("Скидка ").split(", до ")[0]
+        lines.append(line)
+    end = "🚀 Больше здесь 👉 @ReTroPayNews"
+    while len("\n".join([title, *lines, end])) > 900 and len(lines) > 1:
+        lines.pop()
+    return f"{title}\n\n" + "\n".join(lines) + f"\n\n{end}"
+
 def render(series, d):
     head = series["rubric"] if series["mode"] == "rubric" else "Главное в играх"
     files = [slide(d, series["items"][0]["data"], head, series["items"][0]["head"], "обложка")]
@@ -232,15 +246,16 @@ async def preview(m, bot, series):
     past = [h["design"] for h in history()]
     d = invent(past)
     files = await asyncio.to_thread(render, series, d)
-    sent = await bot.send_media_group(m.chat.id, [InputMediaPhoto(media=BufferedInputFile(x, f"{n}.png"))
+    text = describe(series)
+    sent = await bot.send_media_group(m.chat.id, [InputMediaPhoto(media=BufferedInputFile(x, f"{n}.png"),
+                                                                  caption=text if n == 0 else None)
                                                   for n, x in enumerate(files)])
-    text = f"ReTroPay: {series['rubric']}\n\n" + "\n".join("• " + i["head"] for i in series["items"]) + "\n\n@ReTroPayNews"
-    B.kv("st_ready", json.dumps({"photos": [s.photo[-1].file_id for s in sent], "text": text[:1000]}))
+    B.kv("st_ready", json.dumps({"photos": [s.photo[-1].file_id for s in sent], "text": text}))
     B.q("INSERT INTO studio VALUES (?, ?, ?, ?, ?)", (int(time.time()), series["mode"], series["rubric"], json.dumps(
         {"design": d, "keys": [i["key"] for i in series["items"]], "links": [i["link"] for i in series["items"]]}), "создано"))
     links = "\n".join(i["link"] for i in series["items"] if i["link"])
     router.last = series
-    await m.answer(f"Концепция: {d['layout']}, фон {d['bg']}, формы {d['shape']}.\nИсточники:\n{links}"[:4000],
+    await m.answer(f"Предпросмотр. Источники:\n{links}"[:4000],
                    disable_web_page_preview=True, reply_markup=Kb(inline_keyboard=[[
                        Btn(text="✅ В канал", callback_data="st:pub"), Btn(text="🎨 Другой дизайн", callback_data="st:again")]]))
 
