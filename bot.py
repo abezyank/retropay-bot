@@ -1,10 +1,11 @@
-import asyncio, calendar, difflib, html, json, os, re, sqlite3, time, urllib.request
+import asyncio, calendar, difflib, html, json, os, re, sqlite3, sys, time, urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit
 
 import cards
 import feedparser
+import studio
 import health
 from aiohttp import ClientSession, ClientTimeout, web
 from aiogram import Bot, Dispatcher, F
@@ -1580,6 +1581,8 @@ async def main():
         if flag("WATCHDOG_ENABLED"):
             TASKS_GUARD.cancel()
         sync()  # сохраняем очередь перед перезапуском
+
+studio.setup(dp, sys.modules[__name__])
 
 if __name__ == "__main__":
     asyncio.run(main())
