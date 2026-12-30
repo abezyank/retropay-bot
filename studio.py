@@ -1,153 +1,13 @@
 """Медиа-студия: карточки «Новости» и «Рандомные рубрики». Текстовые посты канала не затрагивает."""
-import asyncio, colorsys, io, json, random, re, time
-from pathlib import Path
+import asyncio, json, random, re, time
+import cards
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import (BufferedInputFile, InlineKeyboardButton as Btn, InlineKeyboardMarkup as Kb,
-                           InputMediaPhoto, KeyboardButton, Message, ReplyKeyboardMarkup)
-from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
+                           KeyboardButton, Message, ReplyKeyboardMarkup)
 
-HERE, S = Path(__file__).parent, 1080
-FONTS = [str(HERE / f) for f in ("font.ttf", "serif.ttf", "narrow.ttf")]
-AXES = {"layout": ["top", "bottom", "left", "right", "card", "full"], "bg": ["solid", "fade", "stripes", "grid", "dots", "rings"],
-        "shape": ["sharp", "round", "slant", "double"], "font": [0, 1, 2], "scheme": ["dark", "light", "color"],
-        "align": ["left", "center"]}
-ADS = ["Такое лучше узнавать первым", "Следующая раздача не будет ждать", "Всё игровое - в одной ленте",
-       "Пока листаешь, выходит новое", "Забери свежее раньше друзей"]
 B = None
 router = Router()
-
-# ---------- дизайн ----------
-def alike(a, b):
-    hue = min(abs(a["hue"] - b["hue"]), 360 - abs(a["hue"] - b["hue"]))
-    return sum(a[k] == b[k] for k in AXES) + (hue < 40)
-
-def invent(history):
-    """Новая концепция, не похожая на последние 30."""
-    best, score = None, 99
-    for _ in range(300):
-        d = {k: random.choice(v) for k, v in AXES.items()}
-        d.update(hue=random.randrange(360), upper=random.random() < .6, seed=random.randrange(10**6))
-        worst = max((alike(d, h) for h in history[-30:]), default=0)
-        if worst < score:
-            best, score = d, worst
-        if score < 4:
-            break
-    return best
-
-def colors(d):
-    def hsv(h, s, v):
-        return tuple(int(x * 255) for x in colorsys.hsv_to_rgb((h % 360) / 360, s, v))
-    h = d["hue"]
-    if d["scheme"] == "dark":
-        return hsv(h, .5, .1), (248, 248, 248), hsv(h + 40, .75, 1)
-    if d["scheme"] == "light":
-        return hsv(h, .07, .97), (18, 18, 22), hsv(h, .85, .62)
-    return hsv(h, .85, .42), (255, 255, 255), hsv(h + 170, .55, 1)
-
-def canvas(d):
-    bg, ink, acc = colors(d)
-    img = Image.new("RGB", (S, S), bg)
-    dr, r = ImageDraw.Draw(img, "RGBA"), random.Random(d["seed"])
-    soft, step = acc + (46,), r.randrange(44, 110)
-    if d["bg"] == "fade":
-        for y in range(S):
-            dr.line([(0, y), (S, y)], fill=acc + (int(90 * y / S),))
-    elif d["bg"] == "stripes":
-        for x in range(-S, S, step):
-            dr.line([(x, 0), (x + S, S)], fill=soft, width=step // 4)
-    elif d["bg"] == "grid":
-        for x in range(0, S, step):
-            dr.line([(x, 0), (x, S)], fill=soft, width=2)
-            dr.line([(0, x), (S, x)], fill=soft, width=2)
-    elif d["bg"] == "dots":
-        for x in range(0, S, step):
-            for y in range(0, S, step):
-                dr.ellipse([x, y, x + 9, y + 9], fill=soft)
-    elif d["bg"] == "rings":
-        cx, cy = r.randrange(S), r.randrange(S)
-        for k in range(step, 1400, step):
-            dr.ellipse([cx - k, cy - k, cx + k, cy + k], outline=soft, width=4)
-    return img, ImageDraw.Draw(img), ink, acc, bg
-
-def write(dr, text, box, size, color, d, lines=4):
-    """Текст всегда помещается в прямоугольник box."""
-    x, y, w, h = box
-    text = text.upper() if d["upper"] else text
-    while True:
-        f = ImageFont.truetype(FONTS[d["font"]], size)
-        rows, row = [], ""
-        for word in text.split():
-            test = (row + " " + word).strip()
-            if dr.textlength(test, font=f) <= w or not row:
-                row = test
-            else:
-                rows.append(row)
-                row = word
-        rows.append(row)
-        fits = len(rows) <= lines and len(rows) * size * 1.18 <= h and all(dr.textlength(x_, font=f) <= w for x_ in rows)
-        if fits or size <= 18:
-            break
-        size -= 3
-    for row in rows[:lines]:
-        center = d["align"] == "center"
-        dr.text((x + w / 2 if center else x, y), row, font=f, fill=color, anchor="ma" if center else "la")
-        y += int(size * 1.18)
-
-def picture(img, data, box, d, acc):
-    x, y, w, h = box
-    art = Image.open(io.BytesIO(data)).convert("RGB")
-    tile = ImageOps.fit(art, (w, h)).filter(ImageFilter.GaussianBlur(24))
-    front = ImageOps.contain(art, (w, h))
-    if front.height > h * .72 and front.width > w * .72:
-        front = ImageOps.fit(art, (w, h))
-    tile.paste(front, ((w - front.width) // 2, (h - front.height) // 2))
-    mask = Image.new("L", (w, h))
-    m = ImageDraw.Draw(mask)
-    if d["shape"] == "round":
-        m.rounded_rectangle([0, 0, w, h], 60, fill=255)
-    elif d["shape"] == "slant":
-        m.polygon([(0, 50), (w, 0), (w, h - 50), (0, h)], fill=255)
-    else:
-        m.rectangle([0, 0, w, h], fill=255)
-    img.paste(tile, (x, y), mask)
-    if d["shape"] == "double":
-        ImageDraw.Draw(img).rectangle([x - 14, y - 14, x + w + 14, y + h + 14], outline=acc, width=5)
-
-LAYOUT = {  # картинка, заголовок, пояснение
-    "top": ((50, 110, 980, 540), (60, 690, 960, 220), (60, 920, 960, 110)),
-    "bottom": ((50, 480, 980, 550), (60, 120, 960, 220), (60, 350, 960, 100)),
-    "left": ((40, 130, 520, 900), (600, 160, 440, 500), (600, 700, 440, 300)),
-    "right": ((520, 130, 520, 900), (40, 160, 440, 500), (40, 700, 440, 300)),
-    "card": ((120, 150, 840, 470), (130, 660, 820, 220), (130, 900, 820, 120)),
-    "full": ((0, 0, 1080, 660), (50, 700, 980, 210), (50, 925, 980, 120)),
-}
-
-def save(img):
-    out = io.BytesIO()
-    img.save(out, "PNG")
-    return out.getvalue()
-
-def slide(d, data, head, text, mark):
-    img, dr, ink, acc, bg = canvas(d)
-    pic, title, body = LAYOUT[d["layout"]]
-    picture(img, data, pic, d, acc)
-    write(dr, head, title, 70, ink, d)
-    write(dr, text, body, 34, acc, d, 4)
-    dr.rectangle([30, 30, 330, 84], fill=acc)
-    dr.text((180, 57), "ReTroPay  " + mark, font=ImageFont.truetype(FONTS[0], 24), fill=bg, anchor="mm")
-    return save(img)
-
-def promo(d):
-    img, dr, ink, acc, bg = canvas({**d, "seed": d["seed"] + 1})
-    r = random.Random(d["seed"])
-    top = r.choice([130, 230, 330])
-    write(dr, "ReTroPay", (60, top, 960, 190), 170, acc, d, 1)
-    y = r.choice([780, 860])
-    write(dr, r.choice(ADS), (80, top + 230, 920, y - top - 260), 68, ink, d, 3)
-    dr.rounded_rectangle([90, y, 990, y + 140], {"sharp": 0, "round": 70}.get(d["shape"], 24), fill=acc)
-    dr.text((540, y + 70), "t.me/ReTroPayNews", font=ImageFont.truetype(FONTS[0], 56), fill=bg, anchor="mm")
-    return save(img)
 
 # ---------- материалы ----------
 def steam(section):
@@ -197,10 +57,10 @@ async def collect(mode):
         except Exception as err:
             await B.fail("Студия", f"{name}: {type(err).__name__} {err}")
             continue
-        ready = []
+        ready, marks = [], []
         for it in [i for i in items if i["key"] not in used]:
             data = await asyncio.to_thread(B.load_image, it["img"]) if it["img"] else None
-            if data:
+            if data and cards.distinct(data, marks):
                 ready.append(it | {"data": data})
             if len(ready) == need:
                 break
@@ -221,27 +81,26 @@ async def retell(items):
             for n, i in enumerate(items, 1) if n in new and new[n].get("head") and new[n].get("text")]
 
 # ---------- сборка и кнопки ----------
-def render(series, d):
-    head = series["rubric"] if series["mode"] == "rubric" else "Главное в играх"
-    files = [slide(d, series["items"][0]["data"], head, series["items"][0]["head"], "обложка")]
-    files += [slide(d, i["data"], i["head"], i["text"], f"{n}/{len(series['items'])}")
-              for n, i in enumerate(series["items"], 1)]
-    return files + [promo(d)]
+def render(series, theme):
+    items = series["items"]
+    title = series["rubric"] if series["mode"] == "rubric" else "Главное в играх"
+    files = [cards.cover([i["data"] for i in items], [i["head"][:16] for i in items], title,
+                         items[0]["head"][:60], theme)]
+    files += [cards.render(n, i["data"], i["head"], i["text"][:130], "", theme) for n, i in enumerate(items)]
+    return files + [cards.ending("Что из этого ждёшь?", theme, items[-1]["data"], B.holidays())]
 
 async def preview(m, bot, series):
-    past = [h["design"] for h in history()]
-    d = invent(past)
-    files = await asyncio.to_thread(render, series, d)
-    sent = await bot.send_media_group(m.chat.id, [InputMediaPhoto(media=BufferedInputFile(x, f"{n}.png"))
-                                                  for n, x in enumerate(files)])
-    text = f"ReTroPay: {series['rubric']}\n\n" + "\n".join("• " + i["head"] for i in series["items"]) + "\n\n@ReTroPayNews"
-    B.kv("st_ready", json.dumps({"photos": [s.photo[-1].file_id for s in sent], "text": text[:1000]}))
+    theme = int(B.kv("theme") or 0)
+    d = {"theme": theme}
+    files = await asyncio.to_thread(render, series, theme)
+    B.kv("theme", theme + 1)
+    text = await B.write_caption(series["rubric"], [f"{i['head']}. {i['text'][:200]}" for i in series["items"]])
+    sent = await B.send_album(bot, m.chat.id, [BufferedInputFile(x, f"{n}.jpg") for n, x in enumerate(files)], text)
+    B.kv("st_ready", json.dumps({"photos": [x.photo[-1].file_id for x in sent], "text": text}))
     B.q("INSERT INTO studio VALUES (?, ?, ?, ?, ?)", (int(time.time()), series["mode"], series["rubric"], json.dumps(
         {"design": d, "keys": [i["key"] for i in series["items"]], "links": [i["link"] for i in series["items"]]}), "создано"))
-    links = "\n".join(i["link"] for i in series["items"] if i["link"])
     router.last = series
-    await m.answer(f"Концепция: {d['layout']}, фон {d['bg']}, формы {d['shape']}.\nИсточники:\n{links}"[:4000],
-                   disable_web_page_preview=True, reply_markup=Kb(inline_keyboard=[[
+    await m.answer("Предпросмотр готов.", reply_markup=Kb(inline_keyboard=[[
                        Btn(text="✅ В канал", callback_data="st:pub"), Btn(text="🎨 Другой дизайн", callback_data="st:again")]]))
 
 async def build(m, bot, mode):
@@ -313,7 +172,7 @@ async def click(c, bot):
         B.kv("st_ready", "")  # забираем сразу: без дублей
         data = json.loads(saved)
         try:
-            await bot.send_media_group(B.cfg["CHANNEL"], [InputMediaPhoto(media=p) for p in data["photos"]])
+            await B.send_album(bot, B.cfg["CHANNEL"], data["photos"], data["text"])
         except Exception as err:
             B.kv("st_ready", saved)
             await B.fail("Студия", f"отправка: {err}")

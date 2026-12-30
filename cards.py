@@ -77,184 +77,124 @@ def save(img):
     img.convert("RGB").save(out, "PNG")
     return out.getvalue()
 
-def footer(d, cta, color, accent, x=56, width=968, y=1030):
-    d.text((x, y), cta, font=font(25), fill=color, anchor="lm")
-    d.text((x + width, y), "@ReTroPayNews", font=font(27), fill=accent, anchor="rm")
+W, H = 1080, 1920
+RED, GOLD, DARK = (228, 30, 62), (255, 200, 66), (10, 10, 16)
+ACCENTS = [GOLD, (72, 219, 251), (184, 140, 255), (80, 236, 160), (255, 122, 0), (214, 255, 32)]
 
-# ---------- карточки новостей: шесть макетов ----------
-def card_gradient(data, head, sub, cta, acc, dark, light):
-    img = art(data, S, S).convert("RGBA")
-    layer = Image.new("RGBA", (S, S))
+def jpg(img):
+    out = io.BytesIO()
+    img.convert("RGB").save(out, "JPEG", quality=92)
+    return out.getvalue()
+
+def mark(data):
+    """Отпечаток картинки, чтобы не ставить одну и ту же дважды."""
+    px = list(Image.open(io.BytesIO(data)).convert("L").resize((9, 8)).getdata())
+    return sum(1 << i for i, (y, x) in enumerate((y, x) for y in range(8) for x in range(8)) if px[y * 9 + x] > px[y * 9 + x + 1])
+
+def distinct(data, seen):
+    try:
+        m = mark(data)
+    except OSError:
+        return False
+    if any(bin(m ^ s).count("1") <= 4 for s in seen):
+        return False
+    seen.append(m)
+    return True
+
+def blurred(data, level=0.35):
+    return ImageEnhance.Brightness(art(data, W, H).filter(ImageFilter.GaussianBlur(20))).enhance(level)
+
+def fade(img, start, end, color=DARK):
+    layer = Image.new("RGBA", img.size)
     d = ImageDraw.Draw(layer)
-    for y in range(420, S):
-        d.line([(0, y), (S, y)], fill=dark + (min(248, int((y - 420) * 1.1)),))
-    img = Image.alpha_composite(img, layer)
-    d = ImageDraw.Draw(img)
-    y = text_block(d, head.upper(), 56, 700, 968, 3, 66, WHITE)
-    text_block(d, sub, 56, y + 10, 968, 2, 32, acc)
-    footer(d, cta, WHITE, acc)
-    return img
+    for y in range(start, img.height):
+        d.line([(0, y), (W, y)], fill=color + (min(250, int(250 * (y - start) / max(end - start, 1))),))
+    return Image.alpha_composite(img.convert("RGBA"), layer).convert("RGB")
 
-def card_top(data, head, sub, cta, acc, dark, light):
-    img = Image.new("RGB", (S, S), acc)
-    d = ImageDraw.Draw(img)
-    text_block(d, head.upper(), 56, 100, 968, 3, 64, dark)
-    img.paste(art(data, S, 640), (0, 360))
-    d.rectangle([0, 1000, S, S], fill=dark)
-    d.rectangle([0, 920, S, 1000], fill=light)
-    text_block(d, sub, 56, 940, 968, 1, 34, dark)
-    footer(d, cta, light, acc, y=1040)
-    return img
+def badge(d, x, y, text, fill, ink, size, right=False):
+    f = font(size)
+    w = d.textlength(text, font=f) + 44
+    x = x - w if right else x
+    d.rounded_rectangle([x, y, x + w, y + size + 34], 16, fill=fill)
+    d.text((x + 22, y + (size + 34) / 2), text, font=f, fill=ink, anchor="lm")
 
-def card_side(data, head, sub, cta, acc, dark, light):
-    img = Image.new("RGB", (S, S), dark)
-    img.paste(art(data, 640, S), (440, 0))
-    d = ImageDraw.Draw(img)
-    d.polygon([(440, 0), (540, 0), (440, S)], fill=dark)
-    d.rectangle([48, 130, 180, 142], fill=acc)
-    y = text_block(d, head.upper(), 48, 180, 390, 7, 54, light)
-    text_block(d, sub, 48, min(y + 30, 800), 370, 4, 30, acc)
-    d.text((48, 960), cta, font=fit(d, cta, 370, 1, 24, 16)[0], fill=light)
-    d.text((48, 1004), "@ReTroPayNews", font=font(30), fill=acc)
-    return img
-
-def card_polaroid(data, head, sub, cta, acc, dark, light):
-    img = dim(data, 0.35, 24)
-    photo = Image.new("RGBA", (920, 890), light + (255,))
-    photo.paste(art(data, 872, 600), (24, 24))
-    d = ImageDraw.Draw(photo)
-    y = text_block(d, head.upper(), 30, 650, 860, 3, 52, dark, center=True)
-    text_block(d, sub, 30, y + 8, 860, 1, 28, dark, center=True)
-    photo = photo.rotate(-2.5, expand=True, resample=Image.BICUBIC)
-    img.paste(photo, ((S - photo.width) // 2, 66), photo)
-    d = ImageDraw.Draw(img)
-    footer(d, cta, WHITE, acc, y=1050)
-    return img
-
-def card_diagonal(data, head, sub, cta, acc, dark, light):
-    img = art(data, S, 820)
-    base = Image.new("RGB", (S, S), dark)
-    base.paste(img, (0, 0))
-    d = ImageDraw.Draw(base)
-    d.polygon([(0, 700), (S, 570), (S, 610), (0, 740)], fill=acc)
-    d.polygon([(0, 740), (S, 610), (S, S), (0, S)], fill=dark)
-    y = text_block(d, head.upper(), 56, 750, 968, 3, 58, light)
-    text_block(d, sub, 56, y + 6, 968, 1, 30, acc)
-    footer(d, cta, light, acc, y=1044)
-    return base
-
-def card_window(data, head, sub, cta, acc, dark, light):
-    img = art(data, S, S)
-    d = ImageDraw.Draw(img)
-    d.rectangle([20, 20, S - 20, S - 20], outline=acc, width=10)
-    d.rectangle([90, 640, 990, 990], fill=light)
-    d.rectangle([108, 658, 990 + 18, 990 + 18], outline=acc, width=8)
-    y = text_block(d, head.upper(), 130, 685, 820, 3, 56, dark, center=True)
-    text_block(d, sub, 130, y + 12, 820, 2, 28, dark, center=True)
-    d.rectangle([90, 1020, 990, 1062], fill=dark)
-    footer(d, cta, light, acc, x=110, width=860, y=1041)
-    return img
-
-LAYOUTS = [card_gradient, card_top, card_side, card_polaroid, card_diagonal, card_window]
-
-def render(n, data, headline, subtitle, cta, theme=0):
-    acc, dark, light = PALETTES[theme % len(PALETTES)]
-    layout = LAYOUTS[(n + theme) % len(LAYOUTS)]
-    img = layout(data, headline, subtitle, cta, acc, dark, light).convert("RGB")
-    d = ImageDraw.Draw(img)
-    chip(d, 40, 34, "RETROPAY NEWS", dark, acc, 26)
-    d.ellipse([S - 130, 34, S - 46, 118], fill=acc, outline=dark, width=4)
-    d.text((S - 88, 76), str(n + 1), font=font(44), fill=dark, anchor="mm")
-    return save(img)
-
-# ---------- обложка: четыре варианта ----------
-def split(headline):
-    words = headline.upper().split()
-    if len(words) < 2:
-        return [" ".join(words) or "НОВОСТИ"]
-    k = min(range(1, len(words)), key=lambda i: abs(len(" ".join(words[:i])) - len(" ".join(words[i:]))))
-    return [" ".join(words[:k]), " ".join(words[k:])]
-
-def tile(img, data, tag, box, acc, dark):
-    x, y, w, h = box
-    img.paste(art(data, w, h), (x, y))
-    d = ImageDraw.Draw(img)
-    f, lines = fit(d, tag.upper(), w - 30, 1, 34, 18)
-    d.text((x + w / 2, y + h - 34), lines[0], font=f, fill=acc, anchor="mm", stroke_width=4, stroke_fill=dark)
-
-def headline_panel(img, top, headline, teaser, bg, ink, chip_bg, chip_ink):
-    d = ImageDraw.Draw(img)
-    d.rectangle([0, top, S, S], fill=bg)
-    chip(d, 44, top + 16, "СВЕЖИЕ ИГРОВЫЕ НОВОСТИ", chip_bg, chip_ink, 26)
-    lines = split(headline)
-    height = (1000 - (top + 86)) // 2 - 12
-    y = top + 86
-    for line in lines:
-        big(img, line, 44, y, 992, height, ink)
-        y += height + 12
-    text_block(d, teaser, 44, 1022, 992, 1, 32, ink)
+def lines_at(d, text, y, size, color, max_lines=3, width=960, x=60):
+    f, rows = fit(d, text, width, max_lines, size, size // 2)
+    for row in rows:
+        d.text((x + width / 2, y), row, font=f, fill=color, anchor="ma", stroke_width=3, stroke_fill=DARK)
+        y += int(f.size * 1.16)
+    return y
 
 def cover(arts, tags, headline, teaser, theme=0):
-    acc, dark, light = PALETTES[theme % len(PALETTES)]
-    img = Image.new("RGB", (S, S), dark)
+    acc = ACCENTS[theme % len(ACCENTS)]
+    img = Image.new("RGB", (W, H), DARK)
+    img.paste(art(arts[0], W, 1120), (0, 0))
+    img = fade(img, 640, 1100)
     d = ImageDraw.Draw(img)
-    style = theme % 4
-    if style == 0:  # наклонные полосы
-        for n in range(4):
-            tile(img, arts[n], tags[n], (n * 270, 112, 270, 608), acc, dark)
-        for n in range(1, 4):
-            d.line([(n * 270 + 30, 112), (n * 270 - 30, 720)], fill=dark, width=16)
-        headline_panel(img, 720, headline, teaser, acc, dark, dark, acc)
-    elif style == 1:  # сетка 2x2
-        img.paste(light, [0, 0, S, S])
-        for n in range(4):
-            tile(img, arts[n], tags[n], (44 + (n % 2) * 510, 128 + (n // 2) * 296, 482, 278), WHITE, dark)
-        headline_panel(img, 720, headline, teaser, light, dark, acc, dark)
-    elif style == 2:  # один крупный и три маленьких
-        tile(img, arts[0], tags[0], (0, 112, S, 400), acc, dark)
-        for n in range(1, 4):
-            tile(img, arts[n], tags[n], ((n - 1) * 364, 524, 352, 196), WHITE, dark)
-        headline_panel(img, 720, headline, teaser, dark, light, acc, dark)
-    else:  # четыре ленты друг под другом
-        for n in range(4):
-            tile(img, arts[n], tags[n], (0, 112 + n * 154, S, 146), acc, dark)
-        headline_panel(img, 728, headline, teaser, light, dark, dark, light)
-    d = ImageDraw.Draw(img)
-    d.rectangle([0, 0, S, 112], fill=dark)
-    big(img, "АКТУАЛОЧКА ПОДЪЕХАЛА", 36, 28, 760, 58, acc)
-    chip(d, 840, 30, "6 НОВОСТЕЙ", light, dark, 28)
-    return save(img)
+    badge(d, 50, 150, "АКТУАЛОЧКА ПОДЪЕХАЛА", RED, WHITE, 50)
+    badge(d, 50, 250, "СВЕЖИЕ ИГРОВЫЕ НОВОСТИ", GOLD, DARK, 34)
+    badge(d, W - 50, 345, f"НОВОСТЕЙ: {len(arts)}", WHITE, DARK, 32, right=True)
+    words = headline.upper().split()
+    cut = max(1, len(words) // 2)
+    y = lines_at(d, " ".join(words[:cut]), 870, 112, WHITE, 2)
+    y = lines_at(d, " ".join(words[cut:]), y, 112, acc, 2)
+    lines_at(d, teaser, max(y + 15, 1180), 40, WHITE, 1)
+    rest = list(zip(arts[1:5], tags[1:5]))
+    for n, (data, tag) in enumerate(rest):
+        x, y = 50 + (n % 2) * 500, 1260 + (n // 2) * 210
+        color = ACCENTS[(theme + n) % len(ACCENTS)]
+        img.paste(art(data, 480, 190), (x, y))
+        d = ImageDraw.Draw(img)
+        d.rectangle([x, y, x + 480, y + 190], outline=color, width=5)
+        f, rows = fit(d, tag.upper(), 420, 1, 32, 20)
+        badge(d, x + 14, y + 120, rows[0], color, DARK, f.size)
+    d.rounded_rectangle([24, 90, W - 24, 1720], 36, outline=acc, width=4)
+    return jpg(img)
 
-# ---------- концовка: три варианта ----------
-def ending(question, theme=0, data=None):
-    acc, dark, light = PALETTES[theme % len(PALETTES)]
-    style = theme % 3
-    if style == 0:  # гигантские буквы на цвете
-        img = Image.new("RGB", (S, S), acc)
-        d = ImageDraw.Draw(img)
-        chip(d, 44, 40, "RETROPAY NEWS", dark, acc, 30)
-        big(img, "ЭТО ЕЩЁ", 52, 140, 976, 230, dark)
-        big(img, "НЕ ВСЁ", 52, 400, 800, 230, dark)
-        text_block(d, "Больше игровых новостей — в нашем Telegram", 52, 668, 980, 1, 40, dark)
-        d.polygon([(0, 752), (S, 718), (S, 902), (0, 936)], fill=dark)
-        big(img, "@ReTroPayNews", 90, 776, 900, 100, acc, 1.15, center=True)
-        ink = dark
-    else:
-        img = dim(data, 0.3) if data and style == 1 else Image.new("RGB", (S, S), dark)
-        d = ImageDraw.Draw(img)
-        if style == 1:  # по центру поверх кадра
-            d.rectangle([34, 34, S - 34, S - 34], outline=acc, width=8)
-        else:  # круги
-            for r, width in ((520, 6), (460, 3), (400, 2)):
-                d.ellipse([540 - r, 400 - r, 540 + r, 400 + r], outline=acc, width=width)
-        d.text((540, 130), "RETROPAY NEWS", font=font(40), fill=acc, anchor="mm")
-        big(img, "ЭТО ЕЩЁ", 140, 250, 800, 170, light, center=True)
-        big(img, "НЕ ВСЁ", 140, 450, 800, 170, acc, center=True)
-        text_block(d, "Больше игровых новостей — в нашем Telegram", 80, 670, 920, 1, 38, light, center=True)
-        d.rounded_rectangle([140, 750, 940, 890], 70 if style == 2 else 14, fill=acc)
-        big(img, "@ReTroPayNews", 190, 784, 700, 72, dark, 1.15, center=True)
-        ink = light
+def render(n, data, headline, subtitle, cta, theme=0):
+    acc = ACCENTS[(theme + n) % len(ACCENTS)]
+    style = (theme + n) % 3
+    wide = art(data, W, 760)
+    if style == 0:  # картинка сверху, переход в тёмный низ
+        img = blurred(data)
+        img.paste(art(data, W, 1100), (0, 0))
+        img = fade(img, 760, 1100)
+        top = 1130
+    elif style == 1:  # кадр в рамке на размытом фоне
+        img = blurred(data)
+        img.paste(art(data, 980, 700), (50, 330))
+        ImageDraw.Draw(img).rounded_rectangle([42, 322, 1038, 1038], 18, outline=acc, width=8)
+        top = 1110
+    else:  # заголовок сверху, кадр в середине
+        img = blurred(data, 0.25)
+        img.paste(wide, (0, 690))
+        ImageDraw.Draw(img).rectangle([0, 674, W, 690], fill=acc)
+        top = 300
     d = ImageDraw.Draw(img)
-    text_block(d, "Ссылка в профиле. Заглядывай!", 60, 950, 960, 1, 36, ink, center=True)
-    text_block(d, question, 60, 1004, 960, 1, 32, ink, center=True)
-    return save(img)
+    badge(d, 50, 150, "RETROPAY NEWS", DARK, acc, 34)
+    badge(d, W - 50, 150, str(n + 1), acc, DARK, 44, right=True)
+    y = lines_at(d, headline.upper(), top, 76, WHITE, 3 if style == 2 else 4)
+    if style == 2:
+        y = 1500
+    lines_at(d, subtitle, y + 30, 42, acc, 3)
+    badge(d, 50, 1720, "@ReTroPayNews", acc, DARK, 30)
+    return jpg(img)
+
+def ending(question, theme=0, data=None, holidays=False):
+    img = blurred(data, 0.28) if data else Image.new("RGB", (W, H), DARK)
+    d = ImageDraw.Draw(img)
+    d.rounded_rectangle([30, 90, W - 30, 1780], 36, outline=GOLD, width=4)
+    d.ellipse([400, 260, 680, 540], fill=(41, 169, 235), outline=GOLD, width=8)
+    d.polygon([(452, 398), (628, 328), (598, 478), (548, 440), (520, 470), (514, 420)], fill=WHITE)
+    d.line([(514, 420), (590, 362)], fill=(41, 169, 235), width=8)
+    lines_at(d, "ЭТО ЕЩЁ", 620, 130, WHITE, 1)
+    lines_at(d, "НЕ ВСЁ...", 780, 130, GOLD, 1)
+    lines_at(d, "Больше игровых новостей — в нашем Telegram", 990, 52, WHITE, 2)
+    d.rounded_rectangle([130, 1180, 950, 1340], 26, fill=GOLD)
+    f, rows = fit(d, "@ReTroPayNews", 760, 1, 76, 40)
+    d.text((540, 1260), rows[0], font=f, fill=DARK, anchor="mm")
+    lines_at(d, "Найди в поиске Telegram и подписывайся", 1400, 40, WHITE, 2)
+    lines_at(d, question, 1540, 40, GOLD, 2)
+    if holidays:
+        lines_at(d, "С наступающими праздниками!", 1680, 34, WHITE, 1)
+    return jpg(img)
