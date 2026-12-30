@@ -1314,8 +1314,18 @@ async def card_image(item):
                 return data
     return None
 
+CARD_STAGE, CARD_TIMEOUT = "", 420
+
 @dp.message(Command("cards"))
 async def make_cards(m: Message, bot: Bot):
+    """Не больше 7 минут: вместо молчания сообщаем, где застряли."""
+    try:
+        await asyncio.wait_for(build_cards(m, bot), CARD_TIMEOUT)
+    except asyncio.TimeoutError:
+        await m.answer(f"Не успел за {CARD_TIMEOUT // 60} минут, застрял на шаге: {CARD_STAGE}. Попробуй ещё раз позже.")
+
+async def build_cards(m, bot):
+    global CARD_STAGE
     if not is_admin(m):
         return
     if not has_ai():
@@ -1323,11 +1333,14 @@ async def make_cards(m: Message, bot: Bot):
         return
     await m.answer("Готовлю карточки, это займёт пару минут...")
     try:
+        CARD_STAGE = "подбор новостей"
         news = card_sources()
         if not news:
             await m.answer("За сутки пока нет новостей с картинками.")
             return
         listing = "\n".join(f"{n}. {i['title']} | {i['text'][:200]}" for n, i in enumerate(news[:15], 1))
+        CARD_STAGE = "ответ нейросети"
+        await m.answer("Шаг 1 из 3: пишу заголовки.")
         cards_list, article = [], None
         for _ in range(2):  # вторая попытка, если ответ пришёл испорченным
             got = json_objects(await ask_ai(CARD_PROMPT, listing, limit=5000))
@@ -1339,6 +1352,8 @@ async def make_cards(m: Message, bot: Bot):
         if not article or not cards_list:
             raise RuntimeError("нейросеть вернула непонятный ответ, попробуй /cards ещё раз")
         theme = int(kv("theme") or 0)  # у каждого выпуска свой дизайн
+        CARD_STAGE = "картинки и отрисовка"
+        await m.answer("Шаг 2 из 3: ищу картинки и рисую.")
         photos, used, arts, tags, marks = [], set(), [], [], []
         for card in cards_list:
             n = card.get("n")
@@ -1369,6 +1384,8 @@ async def make_cards(m: Message, bot: Bot):
                                        theme, arts[-1], holidays())
         photos = [BufferedInputFile(first, "cover.jpg"), *photos, BufferedInputFile(last, "end.jpg")]
         text = article_text(article)
+        CARD_STAGE = "отправка в Telegram"
+        await m.answer("Шаг 3 из 3: отправляю.")
         sent = await send_album(bot, m.chat.id, photos, text)
         kv("theme", theme + 1)
         kv("album", json.dumps({"photos": [x.photo[-1].file_id for x in sent], "text": text}, ensure_ascii=False))

@@ -77,7 +77,7 @@ def save(img):
     img.convert("RGB").save(out, "PNG")
     return out.getvalue()
 
-W, H = 1080, 1920
+W, H = 1080, 1080
 RED, GOLD, DARK = (228, 30, 62), (255, 200, 66), (10, 10, 16)
 ACCENTS = [GOLD, (72, 219, 251), (184, 140, 255), (80, 236, 160), (255, 122, 0), (214, 255, 32)]
 
@@ -128,73 +128,67 @@ def lines_at(d, text, y, size, color, max_lines=3, width=960, x=60):
 def cover(arts, tags, headline, teaser, theme=0):
     acc = ACCENTS[theme % len(ACCENTS)]
     img = Image.new("RGB", (W, H), DARK)
-    img.paste(art(arts[0], W, 1120), (0, 0))
-    img = fade(img, 640, 1100)
+    img.paste(art(arts[0], W, 650), (0, 0))
+    img = fade(img, 300, 640)
     d = ImageDraw.Draw(img)
-    badge(d, 50, 150, "АКТУАЛОЧКА ПОДЪЕХАЛА", RED, WHITE, 50)
-    badge(d, 50, 250, "СВЕЖИЕ ИГРОВЫЕ НОВОСТИ", GOLD, DARK, 34)
-    badge(d, W - 50, 345, f"НОВОСТЕЙ: {len(arts)}", WHITE, DARK, 32, right=True)
+    badge(d, 50, 52, "АКТУАЛОЧКА ПОДЪЕХАЛА", RED, WHITE, 42)
+    badge(d, 50, 138, "СВЕЖИЕ ИГРОВЫЕ НОВОСТИ", GOLD, DARK, 30)
+    badge(d, W - 50, 138, f"НОВОСТЕЙ: {len(arts)}", WHITE, DARK, 30, right=True)
     words = headline.upper().split()
     cut = max(1, len(words) // 2)
-    y = lines_at(d, " ".join(words[:cut]), 870, 112, WHITE, 2)
-    y = lines_at(d, " ".join(words[cut:]), y, 112, acc, 2)
-    lines_at(d, teaser, max(y + 15, 1180), 40, WHITE, 1)
-    rest = list(zip(arts[1:5], tags[1:5]))
-    for n, (data, tag) in enumerate(rest):
-        x, y = 50 + (n % 2) * 500, 1260 + (n // 2) * 210
+    y = lines_at(d, " ".join(words[:cut]), 415, 90, WHITE, 1)
+    lines_at(d, " ".join(words[cut:]), y, 90, acc, 1)
+    lines_at(d, teaser, 640, 34, WHITE, 1)
+    for n, (data, tag) in enumerate(list(zip(arts[1:5], tags[1:5]))):
+        x, y = 50 + (n % 2) * 500, 700 + (n // 2) * 170
         color = ACCENTS[(theme + n) % len(ACCENTS)]
-        img.paste(art(data, 480, 190), (x, y))
+        img.paste(art(data, 480, 156), (x, y))
         d = ImageDraw.Draw(img)
-        d.rectangle([x, y, x + 480, y + 190], outline=color, width=5)
-        f, rows = fit(d, tag.upper(), 420, 1, 32, 20)
-        badge(d, x + 14, y + 120, rows[0], color, DARK, f.size)
-    d.rounded_rectangle([24, 90, W - 24, 1720], 36, outline=acc, width=4)
+        d.rectangle([x, y, x + 480, y + 156], outline=color, width=5)
+        f, rows = fit(d, tag.upper(), 420, 1, 28, 18)
+        badge(d, x + 12, y + 92, rows[0], color, DARK, f.size)
+    d.rounded_rectangle([24, 24, W - 24, H - 24], 36, outline=acc, width=4)
     return jpg(img)
 
 def render(n, data, headline, subtitle, cta, theme=0):
     acc = ACCENTS[(theme + n) % len(ACCENTS)]
     style = (theme + n) % 3
-    wide = art(data, W, 760)
-    if style == 0:  # картинка сверху, переход в тёмный низ
-        img = blurred(data)
-        img.paste(art(data, W, 1100), (0, 0))
-        img = fade(img, 760, 1100)
-        top = 1130
+    if style == 0:  # кадр на всю карточку, переход в тёмный низ
+        img = fade(art(data, W, H), 400, 860)
+        top = 650
     elif style == 1:  # кадр в рамке на размытом фоне
         img = blurred(data)
-        img.paste(art(data, 980, 700), (50, 330))
-        ImageDraw.Draw(img).rounded_rectangle([42, 322, 1038, 1038], 18, outline=acc, width=8)
-        top = 1110
-    else:  # заголовок сверху, кадр в середине
-        img = blurred(data, 0.25)
-        img.paste(wide, (0, 690))
-        ImageDraw.Draw(img).rectangle([0, 674, W, 690], fill=acc)
-        top = 300
+        img.paste(art(data, 980, 560), (50, 140))
+        ImageDraw.Draw(img).rounded_rectangle([42, 132, 1038, 708], 18, outline=acc, width=8)
+        top = 750
+    else:  # заголовок сверху, кадр снизу
+        img = Image.new("RGB", (W, H), DARK)
+        img.paste(art(data, W, 680), (0, 400))
+        ImageDraw.Draw(img).rectangle([0, 390, W, 400], fill=acc)
+        top = 140
     d = ImageDraw.Draw(img)
-    badge(d, 50, 150, "RETROPAY NEWS", DARK, acc, 34)
-    badge(d, W - 50, 150, str(n + 1), acc, DARK, 44, right=True)
-    y = lines_at(d, headline.upper(), top, 76, WHITE, 3 if style == 2 else 4)
-    if style == 2:
-        y = 1500
-    lines_at(d, subtitle, y + 30, 42, acc, 3)
-    badge(d, 50, 1720, "@ReTroPayNews", acc, DARK, 30)
+    badge(d, 50, 40, "RETROPAY NEWS", DARK, acc, 30)
+    badge(d, W - 50, 40, str(n + 1), acc, DARK, 38, right=True)
+    y = lines_at(d, headline.upper(), top, 62, WHITE, 3 if style != 2 else 2)
+    lines_at(d, subtitle, y + 10, 34, acc, 2)
+    badge(d, 50, 990, "@ReTroPayNews", acc, DARK, 26)
     return jpg(img)
 
 def ending(question, theme=0, data=None, holidays=False):
     img = blurred(data, 0.28) if data else Image.new("RGB", (W, H), DARK)
     d = ImageDraw.Draw(img)
-    d.rounded_rectangle([30, 90, W - 30, 1780], 36, outline=GOLD, width=4)
-    d.ellipse([400, 260, 680, 540], fill=(41, 169, 235), outline=GOLD, width=8)
-    d.polygon([(452, 398), (628, 328), (598, 478), (548, 440), (520, 470), (514, 420)], fill=WHITE)
-    d.line([(514, 420), (590, 362)], fill=(41, 169, 235), width=8)
-    lines_at(d, "ЭТО ЕЩЁ", 620, 130, WHITE, 1)
-    lines_at(d, "НЕ ВСЁ...", 780, 130, GOLD, 1)
-    lines_at(d, "Больше игровых новостей — в нашем Telegram", 990, 52, WHITE, 2)
-    d.rounded_rectangle([130, 1180, 950, 1340], 26, fill=GOLD)
-    f, rows = fit(d, "@ReTroPayNews", 760, 1, 76, 40)
-    d.text((540, 1260), rows[0], font=f, fill=DARK, anchor="mm")
-    lines_at(d, "Найди в поиске Telegram и подписывайся", 1400, 40, WHITE, 2)
-    lines_at(d, question, 1540, 40, GOLD, 2)
+    d.rounded_rectangle([24, 24, W - 24, H - 24], 36, outline=GOLD, width=4)
+    d.ellipse([430, 70, 650, 290], fill=(41, 169, 235), outline=GOLD, width=7)
+    d.polygon([(472, 181), (608, 125), (584, 243), (546, 213), (524, 237), (519, 198)], fill=WHITE)
+    d.line([(519, 198), (578, 152)], fill=(41, 169, 235), width=7)
+    lines_at(d, "ЭТО ЕЩЁ", 320, 104, WHITE, 1)
+    lines_at(d, "НЕ ВСЁ...", 440, 104, GOLD, 1)
+    lines_at(d, "Больше игровых новостей — в нашем Telegram", 590, 40, WHITE, 2)
+    d.rounded_rectangle([160, 710, 920, 840], 24, fill=GOLD)
+    f, rows = fit(d, "@ReTroPayNews", 700, 1, 66, 36)
+    d.text((540, 775), rows[0], font=f, fill=DARK, anchor="mm")
+    lines_at(d, "Найди в поиске Telegram и подписывайся", 875, 34, WHITE, 1)
+    lines_at(d, question, 935, 32, GOLD, 1)
     if holidays:
-        lines_at(d, "С наступающими праздниками!", 1680, 34, WHITE, 1)
+        lines_at(d, "С наступающими праздниками!", 995, 28, WHITE, 1)
     return jpg(img)
