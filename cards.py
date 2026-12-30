@@ -142,9 +142,10 @@ def cover(arts, tags, headline, teaser, theme=0):
     for n, (data, tag) in enumerate(list(zip(arts[1:5], tags[1:5]))):
         x, y = 50 + (n % 2) * 500, 700 + (n // 2) * 170
         color = ACCENTS[(theme + n) % len(ACCENTS)]
-        img.paste(art(data, 480, 156), (x, y))
+        wide = 980 if n == 2 and len(arts) == 4 else 480  # три плитки: нижняя во всю ширину
+        img.paste(art(data, wide, 156), (x, y))
         d = ImageDraw.Draw(img)
-        d.rectangle([x, y, x + 480, y + 156], outline=color, width=5)
+        d.rectangle([x, y, x + wide, y + 156], outline=color, width=5)
         f, rows = fit(d, tag.upper(), 420, 1, 28, 18)
         badge(d, x + 12, y + 92, rows[0], color, DARK, f.size)
     d.rounded_rectangle([24, 24, W - 24, H - 24], 36, outline=acc, width=4)
@@ -192,3 +193,9 @@ def ending(question, theme=0, data=None, holidays=False):
     if holidays:
         lines_at(d, "С наступающими праздниками!", 995, 28, WHITE, 1)
     return jpg(img)
+
+def vertical(square):
+    """Карточка в кадре 9:16: сама целиком, сверху и снизу размытый фон под кнопки TikTok."""
+    back = ImageEnhance.Brightness(art(square, 1080, 1920).filter(ImageFilter.GaussianBlur(30))).enhance(0.35)
+    back.paste(Image.open(io.BytesIO(square)).convert("RGB"), (0, 360))
+    return jpg(back)

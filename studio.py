@@ -4,6 +4,7 @@ import cards
 from aiogram import F, Router
 from aiogram.filters import Command
 from aiogram.types import (BufferedInputFile, InlineKeyboardButton as Btn, InlineKeyboardMarkup as Kb,
+                           InputMediaDocument,
                            KeyboardButton, Message, ReplyKeyboardMarkup)
 
 B = None
@@ -46,11 +47,11 @@ def history():
     return [json.loads(r[0]) | {"mode": r[1], "rubric": r[2], "status": r[3], "created": r[4]}
             for r in B.q("SELECT data, mode, rubric, status, created FROM studio ORDER BY created")]
 
-async def collect(mode):
+async def collect(mode, need=None):
     """(рубрика, материалы). Использованное раньше не повторяется."""
     used = {k for h in history() for k in h.get("keys", [])}
     names = ["Новости"] if mode == "news" else random.sample(list(RUBRICS), len(RUBRICS))
-    need = int(B.kv("st_n") or 5)
+    need = need or int(B.kv("st_n") or 5)
     for name in names:
         try:
             items = feed("") if mode == "news" else await asyncio.to_thread(RUBRICS[name])
@@ -117,8 +118,41 @@ async def build(m, bot, mode):
         await B.fail("Студия", f"{type(err).__name__}: {err}")
         await m.answer("Не получилось собрать. Подробности в /errors.")
 
+async def tiktok(m, bot):
+    """6 вертикальных слайдов и готовый текст для фотокарусели."""
+    await m.answer("Готовлю карусель для TikTok...")
+    try:
+        _, items = await collect("news", need=4)
+        items = await retell(items)
+        if len(items) < 4:
+            await m.answer("Пока нет четырёх новых новостей с разными картинками. Попробуй позже.")
+            return
+        theme = int(B.kv("theme") or 0)
+        files = await asyncio.to_thread(render, {"mode": "news", "rubric": "Главное в играх", "items": items}, theme)
+        files = [await asyncio.to_thread(cards.vertical, f) for f in files]
+        text = await B.write_caption("Главное в играх", [f"{i['head']}. {i['text'][:200]}" for i in items])
+        await bot.send_media_group(m.chat.id, [InputMediaDocument(media=BufferedInputFile(f, f"tiktok_{n}.jpg"))
+                                               for n, f in enumerate(files, 1)])
+        plain = re.sub(r"</?b>", "", text)
+        await m.answer(f"Нажми на текст, чтобы скопировать:\n\n<code>{plain}</code>\n\n"
+                       "1. Сохрани 6 файлов в галерею.\n2. TikTok → + → выбери их по порядку 1-6 → режим «Фото».\n"
+                       "3. «Добавить звук» → вкладка популярных, бери энергичный игровой трек без слов.\n"
+                       "4. Вставь текст и опубликуй.", parse_mode="HTML")
+        B.kv("theme", theme + 1)
+        history()
+        B.q("INSERT INTO studio VALUES (?, ?, ?, ?, ?)", (int(time.time()), "news", "TikTok",
+            json.dumps({"keys": [i["key"] for i in items]}), "экспорт"))
+    except Exception as err:
+        await B.fail("Студия", f"TikTok: {type(err).__name__}: {err}")
+        await m.answer("Не получилось собрать. Подробности в /errors.")
+
+@router.message(Command("tiktok"))
+async def tiktok_command(m: Message, bot):
+    if mine(m):
+        await tiktok(m, bot)
+
 MENU = ["📰 Новости", "🎲 Рандомные рубрики", "🛠️ Антификс", "🎨 Настройки карточек",
-        "📚 История публикаций", "📊 Статистика", "⚙️ Настройки"]
+        "📚 История публикаций", "📊 Статистика", "⚙️ Настройки", "📱 TikTok"]
 
 def mine(m):
     return B.ADMIN and m.from_user.id == B.ADMIN
@@ -148,6 +182,8 @@ async def press(m: Message, bot):
         rows = history()
         await m.answer(f"Новости: {sum(h['mode'] == 'news' for h in rows)}\nРубрики: {sum(h['mode'] == 'rubric' for h in rows)}\n"
                        f"Отправлено серий: {sum(h['status'] == 'в канале' for h in rows)}")
+    elif i == 7:
+        await tiktok(m, bot)
     else:
         await m.answer("Расписание и автопостинг: /panel\nСостояние: /status")
 
